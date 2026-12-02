@@ -25,6 +25,16 @@ func SumMany256(msgs [][]byte, out [][32]byte) {
 	sumManyX4(x4, msgs, out)
 }
 
+// SumManyLanes is how many messages SumMany256 hashes per permutation: 4 with a four-lane
+// kernel, 1 where SumMany256 is a loop over Sum256. A caller that copies messages into one
+// buffer only to pass them to SumMany256 can hash them one at a time with Sum256 when it is 1.
+func SumManyLanes() int {
+	if x4 == x4None {
+		return 1
+	}
+	return 4
+}
+
 // minX4Msgs is the smallest batch the four-lane kernels take: a four-lane permutation costs
 // about 2.3 scalar ones, so with two messages the Sum256 loop is faster, with three it is not.
 const minX4Msgs = 3
