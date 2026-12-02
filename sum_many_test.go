@@ -45,6 +45,18 @@ func forEachX4(t *testing.T, f func(t *testing.T)) {
 	}
 }
 
+func TestSumManyLanes(t *testing.T) {
+	forEachX4(t, func(t *testing.T) {
+		want := 4
+		if x4 == x4None {
+			want = 1
+		}
+		if got := SumManyLanes(); got != want {
+			t.Fatalf("SumManyLanes() = %d, want %d", got, want)
+		}
+	})
+}
+
 // TestX4Kernels logs the kernel SumMany256 selected. With KECCAK_REQUIRE_X4 set it fails unless
 // that kernel is the selected one, so a CI job can prove which kernel it ran.
 func TestX4Kernels(t *testing.T) {
