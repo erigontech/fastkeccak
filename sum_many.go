@@ -60,6 +60,7 @@ func sumManyX4(k x4Kernel, msgs [][]byte, out [][32]byte) {
 		pad    [4 * rate]byte
 		cur    [4]int
 		pos    [4]int
+		keep   uint8 // lanes that carry on with their message; the others start from zero
 	)
 	a := align32(&abuf)
 	order := longestFour(msgs)
@@ -89,21 +90,20 @@ func sumManyX4(k x4Kernel, msgs [][]byte, out [][32]byte) {
 			p[rate-1] ^= 0x80
 			blocks[lane] = &p[0]
 		}
-		permuteX4(k, a, &blocks)
+		permuteX4(k, a, &blocks, keep)
+		keep = 0
 		for lane := range 4 {
 			if cur[lane] < 0 {
 				continue
 			}
 			if len(msgs[cur[lane]])-pos[lane] >= rate {
 				pos[lane] += rate
+				keep |= 1 << lane
 				continue
 			}
 			o := &out[cur[lane]]
 			for w := range 4 {
 				binary.LittleEndian.PutUint64(o[8*w:], a[4*w+lane])
-			}
-			for w := range 25 {
-				a[4*w+lane] = 0
 			}
 			pos[lane] = 0
 			if cur[lane] = order.take(len(msgs)); cur[lane] < 0 {
@@ -112,7 +112,11 @@ func sumManyX4(k x4Kernel, msgs [][]byte, out [][32]byte) {
 		}
 	}
 	for lane := range 4 {
-		if cur[lane] >= 0 {
+		switch {
+		case cur[lane] < 0:
+		case pos[lane] == 0: // the lane's state is stale until the next kernel call clears it
+			out[cur[lane]] = Sum256(msgs[cur[lane]])
+		default:
 			out[cur[lane]] = finishLane(a, lane, msgs[cur[lane]][pos[lane]:])
 		}
 	}

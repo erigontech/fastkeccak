@@ -9,22 +9,23 @@ import (
 )
 
 // keccakX4AVX2 and keccakX4AVX512 absorb one rate block of each of four messages into a
-// four-lane state and permute it. Lane i of message m is at a[4*i+m].
+// four-lane state and permute it. Lane i of message m is at a[4*i+m]. A lane whose bit in keep
+// is clear starts from a zero state.
 //
 //go:noescape
-func keccakX4AVX2(a *[100]uint64, blocks *[4]*byte)
+func keccakX4AVX2(a *[100]uint64, blocks *[4]*byte, keep uint8)
 
 //go:noescape
-func keccakX4AVX512(a *[100]uint64, blocks *[4]*byte)
+func keccakX4AVX512(a *[100]uint64, blocks *[4]*byte, keep uint8)
 
 // permuteX4 calls the kernels directly rather than through a function value, so that the
 // state and the message pointers in blocks can stay on the caller's stack.
-func permuteX4(k x4Kernel, a *[100]uint64, blocks *[4]*byte) {
+func permuteX4(k x4Kernel, a *[100]uint64, blocks *[4]*byte, keep uint8) {
 	switch k {
 	case x4AVX2:
-		keccakX4AVX2(a, blocks)
+		keccakX4AVX2(a, blocks, keep)
 	case x4AVX512:
-		keccakX4AVX512(a, blocks)
+		keccakX4AVX512(a, blocks, keep)
 	default:
 		panic("keccak: no four-lane kernel")
 	}

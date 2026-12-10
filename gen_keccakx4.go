@@ -4,7 +4,9 @@
 // once, one state per 64-bit lane of a YMM register. Lane i of message m lives at byte
 // offset 32*i + 8*m of the state.
 //
-// Two variants share the absorb step:
+// Both kernels take keep, a bit per message: a lane whose bit is clear starts from a zero
+// state. Zeroing it here, not with scalar stores in Go, avoids the store-forwarding stall of
+// the 32-byte state loads that would follow such stores.
 //   - keccakX4AVX2 keeps the state in memory and ping-pongs with a scratch state in its own
 //     stack frame, so it fits in 16 YMM registers. Rotations are a shift pair and an OR.
 //   - keccakX4AVX512 (AVX-512F+VL on YMM) keeps the state in Y0-Y24. rho+pi become a
@@ -56,10 +58,16 @@ func ternImm(f func(a, b, c int) int) int {
 	return v
 }
 
-// absorb XORs one 136-byte block of each of the four messages into the state at AX. The block
-// pointers are in R8-R11; Y0-Y7 and X0-X3 are clobbered.
+// absorb XORs one 136-byte block of each of the four messages into the state at AX, after
+// clearing the lanes that Y15 does not keep. The block pointers are in R8-R11; Y0-Y8 and
+// X0-X3 are clobbered.
 func absorb() {
 	ptr := [4]string{"R8", "R9", "R10", "R11"}
+	xorState := func(off, y int) {
+		emit("VPAND %d(AX), Y15, Y8", off)
+		emit("VPXOR Y8, Y%d, Y%d", y, y)
+		emit("VMOVDQU Y%d, %d(AX)", y, off)
+	}
 	for k := 0; k < 16; k += 4 {
 		for m := range 4 {
 			emit("VMOVDQU %d(%s), Y%d", 8*k, ptr[m], m)
@@ -74,27 +82,36 @@ func absorb() {
 		emit("VPERM2I128 $0x31, Y6, Y4, Y2")
 		emit("VPERM2I128 $0x31, Y7, Y5, Y3")
 		for j := range 4 {
-			emit("VPXOR %d(AX), Y%d, Y%d", 32*(k+j), j, j)
-			emit("VMOVDQU Y%d, %d(AX)", j, 32*(k+j))
+			xorState(32*(k+j), j)
 		}
 	}
-	// Word 16 is the last of the 17-word rate.
+	word16()
+	xorState(512, 0)
+	for i := 17; i < 25; i++ {
+		emit("VPAND %d(AX), Y15, Y8", 32*i)
+		emit("VMOVDQU Y8, %d(AX)", 32*i)
+	}
+}
+
+// word16 gathers word 16, the last of the 17-word rate, of the four blocks into Y0.
+func word16() {
 	emit("VMOVQ 128(R8), X0")
 	emit("VPINSRQ $1, 128(R9), X0, X0")
 	emit("VMOVQ 128(R10), X1")
 	emit("VPINSRQ $1, 128(R11), X1, X1")
 	emit("VINSERTI128 $1, X1, Y0, Y0")
-	emit("VPXOR 512(AX), Y0, Y0")
-	emit("VMOVDQU Y0, 512(AX)")
 }
 
-func loadPointers() {
+func header(name string, frame int) {
+	line("// func %s(a *[100]uint64, blocks *[4]*byte, keep uint8)", name)
+	line("TEXT ·%s(SB), $%d-17", name, frame)
 	emit("MOVQ a+0(FP), AX")
 	emit("MOVQ blocks+8(FP), CX")
 	emit("MOVQ 0(CX), R8")
 	emit("MOVQ 8(CX), R9")
 	emit("MOVQ 16(CX), R10")
 	emit("MOVQ 24(CX), R11")
+	emit("MOVBQZX keep+16(FP), BX")
 }
 
 // A frame of at least 128 bytes (abi.StackSmall) keeps the stack-growth check: the assembler
@@ -105,9 +122,12 @@ const (
 )
 
 func genAVX2() {
-	line("// func keccakX4AVX2(a *[100]uint64, blocks *[4]*byte)")
-	line("TEXT ·keccakX4AVX2(SB), $%d-16", frameAVX2)
-	loadPointers()
+	header("keccakX4AVX2", frameAVX2)
+	// Y15 = all ones in the lanes whose bit in keep is set.
+	emit("VMOVQ BX, X15")
+	emit("VPBROADCASTQ X15, Y15")
+	emit("VPAND lanebit<>(SB), Y15, Y15")
+	emit("VPCMPEQQ lanebit<>(SB), Y15, Y15")
 	absorb()
 	emit("LEAQ 31(SP), BX")
 	emit("ANDQ $~31, BX")
@@ -180,15 +200,12 @@ func genAVX512() {
 	// Go operand order is imm, src3, src2, dst; dst is also the first input.
 	tern := func(imm, c, b, a int) { emit("VPTERNLOGQ $0x%02x, Y%d, Y%d, Y%d", imm, c, b, a) }
 
-	line("// func keccakX4AVX512(a *[100]uint64, blocks *[4]*byte)")
-	line("TEXT ·keccakX4AVX512(SB), $%d-16", frameAVX512)
-	loadPointers()
-	absorb()
+	header("keccakX4AVX512", frameAVX512)
+	absorbAVX512()
 	emit("LEAQ rc<>(SB), DX")
 	var m [25]int // logical lane -> register
 	for i := range m {
 		m[i] = i
-		emit("VMOVDQU64 %d(AX), Y%d", 32*i, i)
 	}
 	C := [5]int{25, 26, 27, 28, 29}
 	const T = 30
@@ -257,6 +274,34 @@ func genAVX512() {
 	emit("RET")
 }
 
+// absorbAVX512 loads the state into Y0-Y24, zeroing the lanes whose bit in keep (BX) is clear,
+// and XORs one block of each message into Y0-Y16. Y25-Y31 are scratch.
+func absorbAVX512() {
+	ptr := [4]string{"R8", "R9", "R10", "R11"}
+	word16()
+	emit("VMOVDQA64 Y0, Y31")
+	emit("KMOVW BX, K1")
+	for i := range 25 {
+		emit("VMOVDQU64.Z %d(AX), K1, Y%d", 32*i, i)
+	}
+	emit("VPXORQ Y31, Y16, Y16")
+	for k := 0; k < 16; k += 4 {
+		for m := range 4 {
+			emit("VMOVDQU64 %d(%s), Y%d", 8*k, ptr[m], 25+m)
+		}
+		// Y29=[a0 b0 a2 b2] Y30=[a1 b1 a3 b3] Y31=[c0 d0 c2 d2] Y25=[c1 d1 c3 d3]
+		emit("VPUNPCKLQDQ Y26, Y25, Y29")
+		emit("VPUNPCKHQDQ Y26, Y25, Y30")
+		emit("VPUNPCKLQDQ Y28, Y27, Y31")
+		emit("VPUNPCKHQDQ Y28, Y27, Y25")
+		// VPERM2I128 has no EVEX form for Y16-Y31; VSHUFI64X2 picks the same 128-bit halves.
+		for j, op := range [4][3]string{{"0x0", "Y31", "Y29"}, {"0x0", "Y25", "Y30"}, {"0x3", "Y31", "Y29"}, {"0x3", "Y25", "Y30"}} {
+			emit("VSHUFI64X2 $%s, %s, %s, Y26", op[0], op[1], op[2])
+			emit("VPXORQ Y26, Y%d, Y%d", k+j, k+j)
+		}
+	}
+}
+
 func main() {
 	line("// Code generated by gen_keccakx4.go. DO NOT EDIT.")
 	line("")
@@ -268,6 +313,11 @@ func main() {
 		line("DATA rc<>+%d(SB)/8, $0x%016x", 8*i, c)
 	}
 	line("GLOBL rc<>(SB), RODATA|NOPTR, $192")
+	line("")
+	for i := range 4 {
+		line("DATA lanebit<>+%d(SB)/8, $%d", 8*i, 1<<i)
+	}
+	line("GLOBL lanebit<>(SB), RODATA|NOPTR, $32")
 	line("")
 	genAVX2()
 	genAVX512()
