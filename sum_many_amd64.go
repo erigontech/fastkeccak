@@ -9,8 +9,8 @@ import (
 )
 
 // keccakX4AVX2 and keccakX4AVX512 absorb one rate block of each of four messages into a
-// four-lane state and permute it. Lane i of message m is at a[4*i+m]. A lane whose bit in keep
-// is clear starts from a zero state.
+// four-lane state and permute it. Lane i of message m is at a[4*i+m]. If bit m of keep is
+// clear, message m starts from a zero state.
 //
 //go:noescape
 func keccakX4AVX2(a *[100]uint64, blocks *[4]*byte, keep uint8)

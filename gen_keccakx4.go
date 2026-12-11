@@ -4,9 +4,11 @@
 // once, one state per 64-bit lane of a YMM register. Lane i of message m lives at byte
 // offset 32*i + 8*m of the state.
 //
-// Both kernels take keep, a bit per message: a lane whose bit is clear starts from a zero
+// Both kernels take keep, a bit per message: if bit m is clear, message m starts from a zero
 // state. Zeroing it here, not with scalar stores in Go, avoids the store-forwarding stall of
 // the 32-byte state loads that would follow such stores.
+//
+// The two kernels:
 //   - keccakX4AVX2 keeps the state in memory and ping-pongs with a scratch state in its own
 //     stack frame, so it fits in 16 YMM registers. Rotations are a shift pair and an OR.
 //   - keccakX4AVX512 (AVX-512F+VL on YMM) keeps the state in Y0-Y24. rho+pi become a
@@ -97,10 +99,10 @@ func absorb() {
 
 // word16 gathers word 16, the last of the 17-word rate, of the four blocks into Y0.
 func word16() {
-	emit("VMOVQ 128(R8), X0")
-	emit("VPINSRQ $1, 128(R9), X0, X0")
-	emit("VMOVQ 128(R10), X1")
-	emit("VPINSRQ $1, 128(R11), X1, X1")
+	emit("VMOVQ 128(%s), X0", blockPtr[0])
+	emit("VPINSRQ $1, 128(%s), X0, X0", blockPtr[1])
+	emit("VMOVQ 128(%s), X1", blockPtr[2])
+	emit("VPINSRQ $1, 128(%s), X1, X1", blockPtr[3])
 	emit("VINSERTI128 $1, X1, Y0, Y0")
 }
 
