@@ -58,11 +58,13 @@ func ternImm(f func(a, b, c int) int) int {
 	return v
 }
 
+// blockPtr holds the block pointer of each message, as header loads them.
+var blockPtr = [4]string{"R8", "R9", "R10", "R11"}
+
 // absorb XORs one 136-byte block of each of the four messages into the state at AX, after
 // clearing the lanes that Y15 does not keep. The block pointers are in R8-R11; Y0-Y8 and
 // X0-X3 are clobbered.
 func absorb() {
-	ptr := [4]string{"R8", "R9", "R10", "R11"}
 	xorState := func(off, y int) {
 		emit("VPAND %d(AX), Y15, Y8", off)
 		emit("VPXOR Y8, Y%d, Y%d", y, y)
@@ -70,7 +72,7 @@ func absorb() {
 	}
 	for k := 0; k < 16; k += 4 {
 		for m := range 4 {
-			emit("VMOVDQU %d(%s), Y%d", 8*k, ptr[m], m)
+			emit("VMOVDQU %d(%s), Y%d", 8*k, blockPtr[m], m)
 		}
 		// Y4=[a0 b0 a2 b2] Y5=[a1 b1 a3 b3] Y6=[c0 d0 c2 d2] Y7=[c1 d1 c3 d3]
 		emit("VPUNPCKLQDQ Y1, Y0, Y4")
@@ -277,7 +279,6 @@ func genAVX512() {
 // absorbAVX512 loads the state into Y0-Y24, zeroing the lanes whose bit in keep (BX) is clear,
 // and XORs one block of each message into Y0-Y16. Y25-Y31 are scratch.
 func absorbAVX512() {
-	ptr := [4]string{"R8", "R9", "R10", "R11"}
 	word16()
 	emit("VMOVDQA64 Y0, Y31")
 	emit("KMOVW BX, K1")
@@ -287,7 +288,7 @@ func absorbAVX512() {
 	emit("VPXORQ Y31, Y16, Y16")
 	for k := 0; k < 16; k += 4 {
 		for m := range 4 {
-			emit("VMOVDQU64 %d(%s), Y%d", 8*k, ptr[m], 25+m)
+			emit("VMOVDQU64 %d(%s), Y%d", 8*k, blockPtr[m], 25+m)
 		}
 		// Y29=[a0 b0 a2 b2] Y30=[a1 b1 a3 b3] Y31=[c0 d0 c2 d2] Y25=[c1 d1 c3 d3]
 		emit("VPUNPCKLQDQ Y26, Y25, Y29")

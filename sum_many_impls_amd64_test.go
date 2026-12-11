@@ -19,8 +19,8 @@ func availableX4() map[string]x4Kernel {
 	return kernels
 }
 
-// Every kernel needs all of its CPU features: the AVX-512 kernel shares the AVX2 absorb, and a
-// lane left alone at the end is finished with the BMI2 scalar kernel. Each case starts from all
+// Every kernel needs all of its CPU features: the AVX-512 kernel gathers word 16 with AVX2, and
+// a lane left alone at the end is finished with the BMI2 scalar kernel. Each case starts from all
 // features present and removes one.
 func TestX4RequiredFeatures(t *testing.T) {
 	saved := cpu.X86

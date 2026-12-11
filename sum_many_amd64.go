@@ -35,7 +35,7 @@ func permuteX4(k x4Kernel, a *[100]uint64, blocks *[4]*byte, keep uint8) {
 // scalar kernel.
 func hasX4AVX2() bool { return cpu.X86.HasAVX2 && cpu.X86.HasBMI1 && cpu.X86.HasBMI2 }
 
-// hasX4AVX512 needs AVX2 too: the AVX-512 kernel shares the AVX2 absorb.
+// hasX4AVX512 needs AVX2 too: the AVX-512 kernel gathers word 16 of the blocks with AVX2.
 func hasX4AVX512() bool { return hasX4AVX2() && cpu.X86.HasAVX512F && cpu.X86.HasAVX512VL }
 
 func init() {
