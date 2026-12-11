@@ -109,10 +109,9 @@ func header(name string, frame int) {
 	line("TEXT ·%s(SB), $%d-17", name, frame)
 	emit("MOVQ a+0(FP), AX")
 	emit("MOVQ blocks+8(FP), CX")
-	emit("MOVQ 0(CX), R8")
-	emit("MOVQ 8(CX), R9")
-	emit("MOVQ 16(CX), R10")
-	emit("MOVQ 24(CX), R11")
+	for m, r := range blockPtr {
+		emit("MOVQ %d(CX), %s", 8*m, r)
+	}
 	emit("MOVBQZX keep+16(FP), BX")
 }
 
